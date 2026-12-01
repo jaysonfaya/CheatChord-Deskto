@@ -53,23 +53,13 @@ struct SharedPort
     {
         err = {};
 #if JUCE_WINDOWS
-        if (! te::load())
-        {
-            // no driver: a port the user made in loopMIDI / Windows MIDI Settings named "CheatChord" still works
-            if (openExisting()) return true;
-            err = "Windows needs the free loopMIDI driver for an own port: install loopMIDI (tobias-erichsen.de), then choose this again.";
-            return false;
-        }
-        for (int k = 1; k <= 8; ++k)
-        {
-            name = k > 1 ? "CheatChord " + juce::String (k) : juce::String ("CheatChord");
-            te = te::create (name.toWideCharPointer(), te::ignore, 0, 256, te::PARSE_TX);
-            if (te != nullptr) return true;
-            // the name is taken: by a loopMIDI port of that name (send into it, its other end is the DAW's input) or by
-            // CheatChord in another program (then the next name)
-            if (k == 1 && openExisting()) return true;
-        }
-        err = "The port could not be made (error " + juce::String ((int) GetLastError()) + ").";
+        // Windows: a plugin cannot make a port the DAW sees. The MPC software (and most DAWs) list MIDI ports when
+        // they start, before any plugin is loaded, so a port made by the plugin itself never shows up there. The
+        // port therefore comes from loopMIDI (or Windows MIDI Settings), made once and always there; CheatChord
+        // sends into it.
+        if (openExisting()) return true;
+        err = "No port named \"CheatChord\" yet: make it once in loopMIDI (name: CheatChord, then +), "
+              "restart the MPC software / DAW, choose it here.";
         return false;
 #else
         name = "CheatChord";
@@ -79,12 +69,29 @@ struct SharedPort
 #endif
     }
 
+    static juce::MidiDeviceInfo findExisting()
+    {
+        // "CheatChord" exactly first; never the receiving end of a loopback pair ("... IN", "... B")
+        juce::MidiDeviceInfo best;
+        for (auto& d : juce::MidiOutput::getAvailableDevices())
+        {
+            const auto n = d.name.trim();
+            if (n.equalsIgnoreCase ("CheatChord")) return d;
+            if (n.startsWithIgnoreCase ("CheatChord") && ! n.endsWithIgnoreCase (" IN") && ! n.endsWithIgnoreCase (" B")
+                && best.identifier.isEmpty())
+                best = d;
+        }
+        return best;
+    }
+
     bool openExisting()
     {
-        for (auto& d : juce::MidiOutput::getAvailableDevices())
-            if (d.name.equalsIgnoreCase ("CheatChord") || d.name.startsWithIgnoreCase ("CheatChord "))
-                if ((out = juce::MidiOutput::openDevice (d.identifier)) != nullptr) { name = d.name; return true; }
-        return false;
+        auto d = findExisting();
+        if (d.identifier.isEmpty()) return false;
+        out = juce::MidiOutput::openDevice (d.identifier);
+        if (out == nullptr) { err = "The port \"" + d.name + "\" is there but could not be opened."; return false; }
+        name = d.name;
+        return true;
     }
 
     void close()
@@ -115,7 +122,7 @@ SharedPort& shared()
 bool MidiPort::virtualPossible()
 {
 #if JUCE_WINDOWS
-    return te::load();
+    return SharedPort::findExisting().identifier.isNotEmpty();   // the loopMIDI port "CheatChord" is there
 #else
     return true;
 #endif
@@ -133,7 +140,11 @@ std::vector<MidiPort::Choice> MidiPort::choices() const
 {
     std::vector<Choice> v;
     v.push_back ({ "off", "Off" });
-    v.push_back ({ "virtual", virtualPossible() ? "CheatChord (own port)" : "CheatChord (own port: install loopMIDI first)" });
+#if JUCE_WINDOWS
+    v.push_back ({ "virtual", virtualPossible() ? "CheatChord (loopMIDI port)" : "CheatChord (make the port in loopMIDI first)" });
+#else
+    v.push_back ({ "virtual", "CheatChord (own port)" });
+#endif
     for (auto& d : juce::MidiOutput::getAvailableDevices())
         if (! d.name.startsWithIgnoreCase ("CheatChord"))
             v.push_back ({ d.identifier, d.name });

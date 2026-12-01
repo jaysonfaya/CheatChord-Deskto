@@ -168,13 +168,15 @@ CheatChord kann seine Akkorde als **eigenes MIDI-Gerät** ausgeben. Dann wählst
 **MIDI-Eingang: CheatChord**, und diese Spur spielt und nimmt jede Note der Akkorde auf. Das geht auch in der MPC und
 in Ableton, die den MIDI-Ausgang eines Plugins sonst nicht annehmen.
 
-1. **Nur Windows, einmalig:** das kostenlose **loopMIDI** von Tobias Erichsen installieren (tobias-erichsen.de). Es
-   bringt den Treiber mit, über den CheatChord seinen Port anlegt. Einen Port in loopMIDI selbst brauchst du nicht.
-   Auf dem Mac geht es ohne Installation.
+1. **Nur Windows, einmalig:** im kostenlosen **loopMIDI** (tobias-erichsen.de) einen Port mit dem Namen
+   **CheatChord** anlegen (Name eintippen, dann „+“). loopMIDI muss laufen (Häkchen bei „Autostart“ setzen). Danach die
+   MPC-Software bzw. DAW **neu starten**: Sie sucht MIDI-Ports nur beim Start. Ein Port, den ein Plugin unter Windows
+   selbst anlegt, sieht die MPC-Software nicht, darum kommt er von loopMIDI.
+   Auf dem Mac legt CheatChord den Port selbst an, ohne Installation.
 2. CheatChord öffnet den Port **von selbst**, sobald die DAW das Plugin abspielt. In **SOUND → MIDI PORT** steht dann
-   „Open“. Dort kannst du ihn auch ausschalten oder statt des eigenen Ports einen vorhandenen MIDI-Ausgang wählen
-   (etwa einen loopMIDI-Port oder dein Interface). Die Zeile zeigt, wie viele Noten rausgingen und wie viele davon
-   gleichzeitig: bei Akkorden 3 oder mehr.
+   „Open“. Dort kannst du ihn auch ausschalten oder einen anderen MIDI-Ausgang wählen (etwa den Port von MIDI CONDUCTA
+   oder dein Interface). Die Zeile zeigt, wie viele Noten rausgingen und wie viele davon gleichzeitig: bei Akkorden 3
+   oder mehr.
 3. In der DAW: eine neue MIDI- oder Instrument-Spur, Programm oder Instrument laden, **MIDI-Eingang = CheatChord**,
    Monitor/Aufnahme scharf.
    - **MPC:** Spur 1 = CheatChord (Plugin-Programm). Spur 2 = neues Keygroup- oder Plugin-Programm (kein Drum-
@@ -188,8 +190,8 @@ in Ableton, die den MIDI-Ausgang eines Plugins sonst nicht annehmen.
    Eingänge“. Sonst kommen die Akkorde wieder zurück. CheatChord filtert solche Echos zwar heraus, aber so bleibt es
    sauber.
 
-Willst du nur den Klang des fremden Instruments, stell in CheatChord **SYNTH WITH MIDI** aus.
-Mehrere CheatChord-Instanzen bekommen je einen eigenen Port („CheatChord 2“ usw.).
+Willst du nur den Klang des fremden Instruments, stell in CheatChord **OWN SOUND** aus.
+Mehrere CheatChord-Instanzen teilen sich den Port „CheatChord“; jede sendet auf ihrem eigenen MIDI-Kanal (SOUND → Channel).
 
 ## Helper
 
