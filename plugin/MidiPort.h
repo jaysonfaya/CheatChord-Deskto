@@ -44,7 +44,8 @@ private:
     // echo guard: notes sent recently
     double sentOn[128] {};
     int sentKey[128] {};   // channel << 7 | velocity of the last note-on sent
-    int nameSlot = 0;
+    bool usesShared = false;   // the program-wide port "CheatChord"
+    int usedCh = 0;
     // what really went out (for the status line): notes, the most at once, echoes dropped
     std::atomic<int> nOn { 0 }, maxAtOnce { 0 }, nEcho { 0 };
     int held[16][128] {};

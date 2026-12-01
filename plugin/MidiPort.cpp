@@ -35,9 +35,82 @@ namespace te
 }
 #endif
 
-// port names in use in this process: "CheatChord", "CheatChord 2"... (a closed one frees its name)
-static juce::CriticalSection namesLock;
-static bool nameUsed[17] {};
+// ---------------------------------------------------------------- the own port, one for the whole program
+// Every CheatChord in a DAW shares the one port "CheatChord" (each sends on its own channel). Before, each instance made
+// its own, and the one the DAW actually played could end up as "CheatChord 2" (a reloaded project, a second instance,
+// one kept for scanning) while the track listened to "CheatChord" and got nothing.
+namespace
+{
+struct SharedPort
+{
+    juce::CriticalSection lock;
+    int refs = 0;
+    void* te = nullptr;
+    std::unique_ptr<juce::MidiOutput> out;
+    juce::String name, err;
+
+    bool open()
+    {
+        err = {};
+#if JUCE_WINDOWS
+        if (! te::load())
+        {
+            // no driver: a port the user made in loopMIDI / Windows MIDI Settings named "CheatChord" still works
+            if (openExisting()) return true;
+            err = "Windows needs the free loopMIDI driver for an own port: install loopMIDI (tobias-erichsen.de), then choose this again.";
+            return false;
+        }
+        for (int k = 1; k <= 8; ++k)
+        {
+            name = k > 1 ? "CheatChord " + juce::String (k) : juce::String ("CheatChord");
+            te = te::create (name.toWideCharPointer(), te::ignore, 0, 256, te::PARSE_TX);
+            if (te != nullptr) return true;
+            // the name is taken: by a loopMIDI port of that name (send into it, its other end is the DAW's input) or by
+            // CheatChord in another program (then the next name)
+            if (k == 1 && openExisting()) return true;
+        }
+        err = "The port could not be made (error " + juce::String ((int) GetLastError()) + ").";
+        return false;
+#else
+        name = "CheatChord";
+        out = juce::MidiOutput::createNewDevice (name);
+        if (out == nullptr) { err = "The port could not be made."; return false; }
+        return true;
+#endif
+    }
+
+    bool openExisting()
+    {
+        for (auto& d : juce::MidiOutput::getAvailableDevices())
+            if (d.name.equalsIgnoreCase ("CheatChord") || d.name.startsWithIgnoreCase ("CheatChord "))
+                if ((out = juce::MidiOutput::openDevice (d.identifier)) != nullptr) { name = d.name; return true; }
+        return false;
+    }
+
+    void close()
+    {
+        out = nullptr;
+#if JUCE_WINDOWS
+        if (te != nullptr && te::close != nullptr) te::close (te);
+#endif
+        te = nullptr;
+    }
+
+    void send (const juce::uint8* d, int n)
+    {
+#if JUCE_WINDOWS
+        if (te != nullptr) { te::send (te, (LPBYTE) d, (DWORD) n); return; }
+#endif
+        if (out != nullptr) out->sendMessageNow (juce::MidiMessage (d, n));
+    }
+};
+
+SharedPort& shared()
+{
+    static SharedPort sp;
+    return sp;
+}
+} // namespace
 
 bool MidiPort::virtualPossible()
 {
@@ -72,11 +145,14 @@ void MidiPort::closeAll()
     const juce::ScopedLock sl (sendLock);
     isOpen = false;
     out = nullptr;
-#if JUCE_WINDOWS
-    if (te != nullptr && te::close != nullptr) te::close (te);
-#endif
     te = nullptr;
-    if (nameSlot > 0) { const juce::ScopedLock nl (namesLock); nameUsed[nameSlot] = false; nameSlot = 0; }
+    if (usesShared)
+    {
+        auto& sp = shared();
+        const juce::ScopedLock l (sp.lock);
+        if (--sp.refs <= 0) { sp.refs = 0; sp.close(); }
+        usesShared = false;
+    }
 }
 
 void MidiPort::select (const juce::String& id)
@@ -86,41 +162,16 @@ void MidiPort::select (const juce::String& id)
     current = id;
     err = {};
     portName = {};
+    usedCh = 0;
     if (id.isEmpty() || id == "off") return;
     if (id == "virtual")
     {
-#if JUCE_WINDOWS
-        if (! te::load())
-        {
-            err = "Windows needs the free loopMIDI driver for an own port: install loopMIDI (tobias-erichsen.de), then choose this again.";
-            return;
-        }
-#endif
-        for (int k = 1; k <= 16 && ! (te != nullptr || out != nullptr); ++k)
-        {
-            {
-                const juce::ScopedLock nl (namesLock);
-                if (nameUsed[k]) continue;
-                nameUsed[k] = true;
-            }
-            nameSlot = k;
-            portName = k > 1 ? "CheatChord " + juce::String (k) : juce::String ("CheatChord");
-#if JUCE_WINDOWS
-            te = te::create (portName.toWideCharPointer(), te::ignore, 0, 256, te::PARSE_TX);
-            if (te == nullptr) err = "The port could not be made (error " + juce::String ((int) GetLastError()) + ").";
-#else
-            out = juce::MidiOutput::createNewDevice (portName);
-            if (out == nullptr) err = "The port could not be made.";
-#endif
-            if (te == nullptr && out == nullptr)
-            {
-                const juce::ScopedLock nl (namesLock);
-                nameUsed[k] = false;   // another program may hold this name: try the next one
-                nameSlot = 0;
-            }
-        }
-        if (te == nullptr && out == nullptr) return;
-        err = {};
+        auto& sp = shared();
+        const juce::ScopedLock l (sp.lock);
+        if (sp.refs == 0 && ! sp.open()) { err = sp.err; return; }
+        ++sp.refs;
+        usesShared = true;
+        portName = sp.name;
     }
     else
     {
@@ -187,9 +238,14 @@ void MidiPort::sendNow (const juce::uint8* d, int n)
         else if ((st == 0x80 || st == 0x90) && held[ch][nt] > 0) { if (--held[ch][nt] == 0) --holding; }
         else if (st == 0xb0 && (d[1] == 123 || d[1] == 120)) { for (auto& x : held[ch]) { if (x > 0) --holding; x = 0; } }
     }
-#if JUCE_WINDOWS
-    if (te != nullptr) { te::send (te, (LPBYTE) d, (DWORD) n); return; }
-#endif
+    if (n >= 1) usedCh |= 1 << (d[0] & 15);
+    if (usesShared)
+    {
+        auto& sp = shared();
+        const juce::ScopedLock l (sp.lock);
+        sp.send (d, n);
+        return;
+    }
     if (out != nullptr) out->sendMessageNow (juce::MidiMessage (d, n));
 }
 
@@ -217,12 +273,14 @@ void MidiPort::run()
         if (k > 0) waiting.erase (waiting.begin(), waiting.begin() + (long) k);
         wait (1);
     }
-    // nothing hangs: every note still on gets its off
+    // nothing hangs: every note still on gets its off (only on the channels this one used: the port may be shared)
+    const int used = usedCh;
     for (int ch = 0; ch < 16; ++ch)
-    {
-        juce::uint8 m[3] = { (juce::uint8) (0xb0 | ch), 123, 0 };
-        sendNow (m, 3);
-    }
+        if (used & (1 << ch))
+        {
+            juce::uint8 m[3] = { (juce::uint8) (0xb0 | ch), 123, 0 };
+            sendNow (m, 3);
+        }
 }
 
 } // namespace cc

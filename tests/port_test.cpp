@@ -117,9 +117,25 @@ int main()
         if (! ok) return 1;
         f.deleteFile();
     }
+    // another instance holds the port first (a second CheatChord, an old one still closing, one kept for scanning):
+    // both share the one port "CheatChord", and it stays when that other one goes
+    auto p2 = std::make_unique<cc::Processor>();
+    p2->prepareToPlay (48000, 256);
+    p2->selectMidiPort ("virtual");
     p->selectMidiPort ("virtual");
     std::printf ("port: %s\n", p->midiPort().status().toRawUTF8());
     if (! p->midiPort().active()) { std::printf ("SKIPPED (no MIDI system here)\n"); return 0; }
+    {
+        int named = 0;
+        for (auto& d : juce::MidiInput::getAvailableDevices()) if (d.name.startsWith ("CheatChord")) ++named;
+        const bool one = named == 1 && p->midiPort().status().contains ("\"CheatChord\"");
+        std::printf ("%s two instances share one port \"CheatChord\" (%d devices)\n", one ? "ok  " : "FAIL", named);
+        if (! one) return 1;
+    }
+    p2->selectMidiPort ("off");
+    p2->releaseResources();
+    p2.reset();
+    if (! p->midiPort().active()) { std::printf ("FAIL: the port closed with the other instance\n"); return 1; }
     juce::MidiDeviceInfo found;
     for (auto& d : juce::MidiInput::getAvailableDevices())
         if (d.name.startsWith ("CheatChord")) found = d;
