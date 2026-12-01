@@ -146,7 +146,9 @@ std::vector<MidiPort::Choice> MidiPort::choices() const
     v.push_back ({ "virtual", "CheatChord (own port)" });
 #endif
     for (auto& d : juce::MidiOutput::getAvailableDevices())
-        if (! d.name.startsWithIgnoreCase ("CheatChord"))
+#if ! JUCE_WINDOWS
+        if (! d.name.startsWithIgnoreCase ("CheatChord"))   // (our own port, listed above)
+#endif
             v.push_back ({ d.identifier, d.name });
     return v;
 }
@@ -175,6 +177,24 @@ void MidiPort::select (const juce::String& id)
     portName = {};
     usedCh = 0;
     if (id.isEmpty() || id == "off") return;
+#if JUCE_WINDOWS
+    if (id == "virtual")
+    {
+        // Windows: exactly like any other MIDI output (the way that works with the MIDI CONDUCTA port): this one is
+        // the loopMIDI port named "CheatChord"
+        auto d = SharedPort::findExisting();
+        if (d.identifier.isEmpty())
+        {
+            err = "No port named \"CheatChord\" in loopMIDI: make it there (name CheatChord, then +), restart the MPC "
+                  "software / DAW, then choose it here.";
+            return;
+        }
+        out = juce::MidiOutput::openDevice (d.identifier);
+        if (out == nullptr) { err = "The loopMIDI port \"" + d.name + "\" could not be opened (another program may hold it)."; return; }
+        portName = out->getName();
+    }
+    else
+#endif
     if (id == "virtual")
     {
         auto& sp = shared();
